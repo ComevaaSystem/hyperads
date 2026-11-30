@@ -8,6 +8,8 @@ Il faut un compte HyperAds, avec 7 jours d'essai : [hyperads.comevaa.fr](https:/
 
 ## Dans Claude Code (terminal ou app)
 
+Lancez ces deux commandes, l'une après l'autre :
+
 ```
 /plugin marketplace add ComevaaSystem/hyperads
 /plugin install hyperads@comevaa
