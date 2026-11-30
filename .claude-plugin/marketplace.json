@@ -1,0 +1,17 @@
+{
+  "name": "comevaa",
+  "owner": {
+    "name": "Comevaa",
+    "url": "https://hyperads.comevaa.fr"
+  },
+  "metadata": {
+    "description": "Les plugins de Comevaa pour Claude Code."
+  },
+  "plugins": [
+    {
+      "name": "hyperads",
+      "source": "./plugin",
+      "description": "Pilotez vos campagnes Meta, Google, LinkedIn et TikTok depuis Claude Code, avec la méthode d'un consultant en acquisition."
+    }
+  ]
+}

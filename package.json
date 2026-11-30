@@ -1,0 +1,12 @@
+{
+  "name": "hyperads",
+  "version": "0.1.0",
+  "description": "HyperAds by Comevaa : pilotez vos campagnes Meta, Google, LinkedIn et TikTok depuis Claude Code ou le terminal.",
+  "type": "module",
+  "bin": { "hyperads": "bin/hyperads.mjs" },
+  "files": ["bin"],
+  "engines": { "node": ">=18" },
+  "homepage": "https://hyperads.comevaa.fr",
+  "repository": { "type": "git", "url": "git+https://github.com/ComevaaSystem/hyperads.git" },
+  "license": "UNLICENSED"
+}
