@@ -139,6 +139,11 @@ let suivant = 1
 
 /** La clé d'API si elle est posée, sinon le jeton de `hyperads connexion`. */
 async function jeton() {
+  // Une clé ou un jeton ne part jamais en clair, sauf vers cette machine (essai local).
+  const u = new URL(BASE)
+  if (u.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(u.hostname) && !u.hostname.endsWith('.localhost')) {
+    throw new Erreur(`HYPERADS_URL doit commencer par https:// : ${BASE} ferait voyager votre clé en clair.`)
+  }
   if (CLE) return CLE
   const c = await lireConnexion()
   if (!c) throw new Erreur('Pas encore connecté. Posez une clé (export HYPERADS_API_KEY=hyk_…, créée dans votre espace, rubrique Équipe) ou lancez : hyperads connexion')
