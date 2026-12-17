@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
  * HyperAds en ligne de commande : les mêmes gestes que le connecteur, pour Claude Code,
- * Codex, Cursor ou un script. Un client léger, sans dépendance : il parle au même
- * serveur que le connecteur (hyperads.comevaa.fr/mcp), avec le même jeton `hya_`
- * obtenu par le même écran d'autorisation. La méthode reste sur le serveur.
+ * Codex, Cursor, n8n ou un script. Un client léger, sans dépendance : il appelle l'API
+ * d'HyperAds (hyperads.run/v1), avec une clé d'API (`HYPERADS_API_KEY`, créée dans
+ * l'espace, rubrique Équipe) ou le jeton obtenu par `hyperads connexion`. La méthode reste
+ * sur le serveur. Documentation : https://hyperads.run/developpeurs
  */
 
 import { createHash, randomBytes } from 'node:crypto'
@@ -13,10 +14,12 @@ import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-const BASE = (process.env.HYPERADS_URL ?? 'https://hyperads.comevaa.fr').replace(/\/+$/, '')
+const BASE = (process.env.HYPERADS_URL ?? 'https://hyperads.run').replace(/\/+$/, '')
 const DOSSIER = process.env.HYPERADS_DOSSIER ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'hyperads')
 const FICHIER = join(DOSSIER, 'connexion.json')
-const VERSION = '0.1.0'
+const VERSION = '0.2.0'
+/** Une clé d'API de l'espace : sans navigateur, pour un serveur, n8n ou un script. Elle passe avant la connexion. */
+const CLE = (process.env.HYPERADS_API_KEY ?? '').trim()
 const PROTOCOLE = '2025-06-18'
 
 class Erreur extends Error {}
@@ -134,30 +137,53 @@ function attendreRetour() {
 
 let suivant = 1
 
-/** Un appel au serveur MCP d'HyperAds (sans état : chaque requête se suffit). */
-async function rpc(methode, params) {
+/** La clé d'API si elle est posée, sinon le jeton de `hyperads connexion`. */
+async function jeton() {
+  if (CLE) return CLE
   const c = await lireConnexion()
-  if (!c) throw new Erreur('Pas encore connecté. Lancez : hyperads connexion')
+  if (!c) throw new Erreur('Pas encore connecté. Posez une clé (export HYPERADS_API_KEY=hyk_…, créée dans votre espace, rubrique Équipe) ou lancez : hyperads connexion')
+  return c.jeton
+}
+
+const PERIMEE = () => (CLE ? 'Clé refusée : vérifiez HYPERADS_API_KEY, ou recréez-la dans votre espace, rubrique Équipe.' : 'Connexion expirée ou retirée. Lancez : hyperads connexion')
+
+/** Un appel à l'API d'HyperAds : la liste des outils (GET), ou un outil (POST, ses arguments en corps JSON). */
+async function api(chemin, corpsEnvoye) {
+  const { r, corps, texte } = await json(`${BASE}${chemin}`, {
+    method: corpsEnvoye === undefined ? 'GET' : 'POST',
+    headers: { Authorization: `Bearer ${await jeton()}`, ...(corpsEnvoye === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    body: corpsEnvoye === undefined ? undefined : JSON.stringify(corpsEnvoye),
+  })
+  if (r.status === 401) throw new Erreur(PERIMEE())
+  if (r.status === 429) throw new Erreur('Trop de requêtes. Réessayez dans une minute.')
+  if (!corps) throw new Erreur(`Le serveur HyperAds a répondu ${r.status}.${texte ? ` ${texte.slice(0, 300)}` : ''}`)
+  return corps
+}
+
+/** Un appel au serveur MCP d'HyperAds (sans état : chaque requête se suffit). Seules les consignes passent encore par là. */
+async function rpc(methode, params) {
   const { r, corps, texte } = await json(`${BASE}/mcp`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/event-stream',
-      Authorization: `Bearer ${c.jeton}`,
+      Authorization: `Bearer ${await jeton()}`,
       'MCP-Protocol-Version': PROTOCOLE,
     },
     body: JSON.stringify({ jsonrpc: '2.0', id: suivant++, method: methode, params }),
   })
-  if (r.status === 401) throw new Erreur('Connexion expirée ou retirée. Lancez : hyperads connexion')
+  if (r.status === 401) throw new Erreur(PERIMEE())
   if (r.status === 429) throw new Erreur('Trop de requêtes. Réessayez dans une minute.')
   if (!r.ok || !corps) throw new Erreur(`Le serveur HyperAds a répondu ${r.status}.${texte ? ` ${texte.slice(0, 300)}` : ''}`)
   if (corps.error) throw new Erreur(corps.error.message ?? 'Erreur du serveur HyperAds.')
   return corps.result
 }
 
+/** Tous les outils que cette clé ou cette connexion peut appeler, sous la forme du connecteur. */
 async function outils() {
-  const { tools } = await rpc('tools/list', {})
-  return tools
+  const lu = await api('/v1/outils')
+  if (!lu.ok) throw new Erreur(lu.erreur ?? 'La liste des outils est indisponible.')
+  return lu.outils.map((o) => ({ name: o.nom, description: o.description, inputSchema: o.parametres }))
 }
 
 const premiereLigne = (t) => (t ?? '').split('\n')[0].trim()
@@ -201,26 +227,30 @@ function analyser(s) {
   throw new Erreur('Les arguments doivent être un objet JSON, par exemple {"periode":"7j"}.')
 }
 
+/** La réponse d'un outil : le texte tel quel, un objet en JSON lisible ; un refus sur la sortie d'erreur. */
 function afficherResultat(res) {
-  for (const bloc of res.content ?? []) {
-    if (bloc.type === 'text') process.stdout.write(`${bloc.text}\n`)
-    else if (bloc.type === 'image') process.stdout.write(`[image ${bloc.mimeType ?? ''}]\n`)
-    else process.stdout.write(`${JSON.stringify(bloc)}\n`)
+  if (!res.ok) throw new Erreur(res.erreur ?? 'L’outil a refusé.')
+  const morceaux = Array.isArray(res.resultat) ? res.resultat : [res.resultat]
+  for (const m of morceaux) {
+    if (typeof m === 'string') process.stdout.write(`${m}\n`)
+    else if (m && typeof m === 'object' && 'image' in m) process.stdout.write(`[image ${m.type ?? ''}]\n`)
+    else process.stdout.write(`${JSON.stringify(m, null, 2)}\n`)
   }
-  if (res.isError) process.exitCode = 1
 }
 
 const AIDE = `HyperAds ${VERSION} : vos campagnes Meta, Google, LinkedIn et TikTok depuis le terminal.
 
   hyperads connexion            Relier ce poste à votre espace HyperAds (ouvre le navigateur ;
                                 --sans-navigateur pour seulement afficher l’adresse)
+                                Sans navigateur (serveur, n8n, script) : export HYPERADS_API_KEY=hyk_…,
+                                une clé créée dans votre espace, rubrique Équipe
   hyperads consignes            La méthode à suivre avant tout geste
   hyperads outils               La liste des gestes disponibles
   hyperads aide <outil>         Ce que fait un geste et ses arguments
   hyperads <outil> [arguments]  Faire un geste : '{"champ":"valeur"}', --champ valeur, ou - (entrée standard)
   hyperads deconnexion          Oublier le jeton de ce poste
 
-Pas encore de compte ? https://hyperads.comevaa.fr`
+Pas encore de compte ? https://hyperads.run · Documentation : https://hyperads.run/developpeurs`
 
 async function principal(argv) {
   const [commande, ...reste] = argv
@@ -268,9 +298,9 @@ async function principal(argv) {
     }
     default: {
       const args = await argumentsDe(reste)
-      // Le serveur ne dit pas toujours qu'un nom est inconnu : on le vérifie ici, avant tout geste.
-      if (!(await outils()).some((o) => o.name === commande)) throw new Erreur(`Commande ou outil inconnu : ${commande}. Voir : hyperads outils`)
-      afficherResultat(await rpc('tools/call', { name: commande, arguments: args }))
+      // L'API refuse elle-même un nom inconnu (404) : plus besoin de relire la liste avant chaque geste.
+      if (!/^[a-z][a-z0-9_]{1,63}$/.test(commande)) throw new Erreur(`Commande ou outil inconnu : ${commande}. Voir : hyperads outils`)
+      afficherResultat(await api(`/v1/outils/${commande}`, args))
     }
   }
 }

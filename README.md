@@ -4,7 +4,8 @@ Pilotez vos campagnes Meta, Google Ads, LinkedIn et TikTok depuis Claude Code, a
 d'un consultant en acquisition. C'est le même service que le connecteur HyperAds de Claude :
 vous choisissez par où le brancher.
 
-Il faut un compte HyperAds, avec 7 jours d'essai : [hyperads.comevaa.fr](https://hyperads.comevaa.fr).
+Il faut un compte HyperAds, avec 7 jours d'essai : [hyperads.run](https://hyperads.run).
+La documentation pour les développeurs (API, n8n, agents) : [hyperads.run/developpeurs](https://hyperads.run/developpeurs).
 
 ## Dans Claude Code (terminal ou app)
 
@@ -29,3 +30,15 @@ npx -y github:ComevaaSystem/hyperads <outil> '{"champ":"valeur"}'
 
 Le jeton est gardé dans `~/.config/hyperads/connexion.json`, lisible par vous seul, et dure
 90 jours. `hyperads deconnexion` l'oublie sur ce poste.
+
+## Sans navigateur (serveur, n8n, script)
+
+Créez une clé d'API dans votre espace HyperAds, rubrique Équipe, puis :
+
+```
+export HYPERADS_API_KEY=hyk_…
+npx -y github:ComevaaSystem/hyperads outils
+npx -y github:ComevaaSystem/hyperads lire_bilan --regie meta --jours 7
+```
+
+La clé ne vieillit pas et agit avec vos droits ; vous la débranchez dans la même rubrique.
